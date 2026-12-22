@@ -10,6 +10,8 @@ setup(
         'matplotlib',
         'seaborn',
         'scikit-learn',
+        'scipy',
+        'fastdtw',
         # Add other dependencies here
     ],
      entry_points={

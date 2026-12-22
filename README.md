@@ -1,47 +1,100 @@
 # Coordination Metrics Toolbox
 
-The Coordination Metrics Toolbox is a comprehensive suite of tools designed to measure and analyze coordination metrics in various projects.
+A Python toolbox to compute and compare **inter-joint coordination metrics** from joint-angle
+trajectories of discrete movements (e.g. reaching).
+
+Full API documentation: <https://oceanedbs.github.io/CoordinationMetricsToolbox/index.html>
 
 ## Installation
-Download this repository
-At the root of this repository, run 
-    `pip install .`
 
+```bash
+pip install CoordinationMetricsToolbox
+```
 
-Or 
-    `pip install CoordinationMetricsToolbox`
+or, from a clone of this repository:
 
+```bash
+pip install .
+```
 
-# Informations
+## Quick start
 
-This work comes from the article : Dubois, O., Roby-Brami, A., Parry, R. et al. A guide to inter-joint coordination characterization for discrete movements: a comparative study. J NeuroEngineering Rehabil 20, 132 (2023). https://doi.org/10.1186/s12984-023-01252-2
+```python
+import glob
+import coordination_metrics_toolbox as cm
 
-Not all metrics have been implemented since some of them needs additional informations suche as joints position over time. 
+# One CSV file per trial (repetition of the movement)
+ref = cm.CoordinationMetrics(sorted(glob.glob("data/condition_A/*.csv")), name="A", end_effector=True)
+new = cm.CoordinationMetrics(sorted(glob.glob("data/condition_B/*.csv")), name="B", end_effector=True)
 
-2 more metrics have been added : Joints contribution variation based on Principal Component Analysis (JcvPCA) and Joint Synchronization Variation based on Continuous Relative Phase (JsvCRP). These metrics are under publication for PLOS-One
+# Metrics on a single dataset (trial=None: all trials, trial=k: k-th trial, trial=-1: mean trial)
+crp = ref.compute_continuous_relative_phase(trial=0, plot=True)
+pca = ref.compute_principal_component_analysis(trial=-1, plot=True, n_components=1)
 
-# Tutorial
-An exemple with simulated data is available in test_coord_metric.py. 
+# Comparison of two datasets (ref is the reference)
+jcvpca = ref.compute_jcvpca(new, plot=True, n_pca=2)
+jsvcrp = ref.compute_jsvcrp(new, plot=True)
+```
 
-Csv files containing a time column and joint angles trajectories can also be loaded to build a CoodinationMetric object form which different metrics can be computed. 
+A complete example on simulated data is given in [test_coord_metrics.py](test_coord_metrics.py).
+Simulated datasets can be generated (and customized) with
+[tests/generate_testing_dataset.py](tests/generate_testing_dataset.py).
 
+## Input data format
 
-The format expected for the data is the following one : 
-| time | joint_i | joint_j | joint_k | _ee_x_ | _ee_y_ | _ee_z_ |
+One CSV file per trial, comma-separated, with a header row:
+
+| time | joint_i | joint_j | joint_k | *ee_x* | *ee_y* | *ee_z* |
 |------|---------|---------|---------|--------|--------|--------|
-|      |         |         |         |        |        |        |
-|      |         |         |         |        |        |        |
-|      |         |         |         |        |        |        |
+| ...  | ...     | ...     | ...     | ...    | ...    | ...    |
 
-Columns in italic (ee_x, ee_y, ee_z) which are the position of the end-effector are optional. However, without thoses columns, the number of metrics that can be computed is limited.
+- The first column is time (in seconds); the following columns are joint angles.
+- The last three columns (in italics) are the end-effector position. They are optional: pass
+  `end_effector=True` when they are present. Some metrics need them.
+- Use `deg=False` if the angles are given in degrees and must be converted to radians.
 
-The file generate_testing_dataset.py can also be used to generate different datasets based on sinusoids. You can personalize this file to generate your own datasets. 
+## Available metrics
 
-The full documentation of the toolbox can be found [here](https://oceanedbs.github.io/CoordinationMetricsToolbox/index.html)
+Metrics reviewed in Dubois et al. (2023) [1]:
 
+| Method | Metric |
+|---|---|
+| `compute_continuous_relative_phase` | Continuous Relative Phase (CRP) |
+| `compute_angle_angle_plot` | Angle-angle plots |
+| `compute_principal_component_analysis` | Principal Component Analysis (PCA) |
+| `compute_distance_between_PCs` | Distance between PCA subspaces of two datasets |
+| `compute_cross_correlation` | Cross-correlation |
+| `compute_correlation` | Correlation (Pearson / Spearman) |
+| `compute_interjoint_coupling_interval` | Inter-joint Coupling Interval (ICI) |
+| `compute_angle_ratio` | Angle ratio |
+| `compute_temporal_coordination_index` | Temporal Coordination Index (TCI) |
+| `compute_zero_crossing` | Zero-crossing |
+| `compute_dynamic_time_warping` | Dynamic Time Warping (DTW) |
 
-# Generate local documentation 
+Not all metrics of [1] are implemented, since some need additional information (e.g. joint positions over time).
 
-Go to the doc file and execute __make html__ to generate documentation locally
+Metrics introduced in Dubois et al. (2025) [2] to compare the coordination of two datasets:
 
+| Method | Metric |
+|---|---|
+| `compute_jcvpca` | Joint Contribution Variation based on PCA (JcvPCA) |
+| `compute_jsvcrp` | Joint Synchronization Variation based on CRP (JsvCRP) |
 
+## References
+
+If you use this toolbox, please cite:
+
+1. Dubois O, Roby-Brami A, Parry R, Jarrassé N. A guide to inter-joint coordination
+   characterization for discrete movements: a comparative study. *J NeuroEngineering Rehabil.*
+   2023;20:132. <https://doi.org/10.1186/s12984-023-01252-2>
+   ([PMC10543874](https://pmc.ncbi.nlm.nih.gov/articles/PMC10543874/))
+2. Dubois O, Roby-Brami A, Parry R, Jarrassé N. JcvPCA and JsvCRP: A set of metrics to evaluate
+   changes in joint coordination strategies. *PLOS ONE.* 2025;20(8):e0325792.
+   <https://doi.org/10.1371/journal.pone.0325792>
+
+## Building the documentation locally
+
+```bash
+pip install sphinx sphinx_rtd_theme myst_parser
+cd docs && make html
+```

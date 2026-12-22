@@ -9,6 +9,21 @@ from sklearn.preprocessing import StandardScaler
 import math
 from fastdtw import fastdtw
 
+def _range_normalize(x):
+    """Linearly rescale a signal to [-1, 1] (centered on zero). NaNs are ignored."""
+    x_min, x_max = np.nanmin(x), np.nanmax(x)
+    if x_max == x_min:
+        return x * 0.0
+    return 2 * (x - x_min) / (x_max - x_min) - 1
+
+
+def _trapezoid(y, x):
+    """Trapezoidal integration compatible with NumPy 1.x and 2.x."""
+    if hasattr(np, "trapezoid"):
+        return np.trapezoid(y, x)
+    return np.trapz(y, x)
+
+
 def generate_palette(n):
     """
     Generate a color palette with `n` colors using the 'viridis' colormap.
@@ -43,12 +58,11 @@ def get_pca_frame(data, n_components=2):
             The amount of variance explained by each of the selected components.
 
     Notes
-        The function normalizes the data by subtracting the mean before performing PCA.
+        The data is centered (mean subtracted) by the PCA, but not scaled.
     """
 
-    data_norm = data - data.mean()
-    pca = PCA(n_components=n_components)
-    pca_data = pca.fit(data)
+    pca = PCA(n_components=n_components)  # PCA centers the data (no scaling)
+    pca.fit(data)
 
     # pca.components_[0,:] contains the first vector of the PCA frame
     # pca.components_[1,:] contains the second vector of the PCA frame
@@ -466,7 +480,7 @@ class CoordinationMetrics():
 
 #%% Inter-joint coordination metrics
 
-    def compute_continuous_relative_phase(self, trial=None, plot=False):
+    def compute_continuous_relative_phase(self, trial=None, plot=False, normalize=True):
         """
         Compute the Continuous Relative Phase (CRP) for joint angles.
 
@@ -476,6 +490,11 @@ class CoordinationMetrics():
                 If -1, computes CRP for the mean of all trials. Default is None.
             plot : bool, optional
             If True, plots the CRP for the specified trial(s). Default is False.
+            normalize : bool, optional
+                If True (default), joint angle and angular velocity are each range-normalized
+                to [-1, 1] (centered on zero) within each trial before the phase angle is
+                computed, as required for CRP (Dubois et al., 2025). Without normalization
+                the phase angle depends on the units and amplitudes of angle and velocity.
 
         Returns:
             data : list of pandas.DataFrame
@@ -488,7 +507,7 @@ class CoordinationMetrics():
 
         Notes:
             The function computes the phase for each joint using the arctangent of the 
-            joint angle velocity and the joint angle. It then computes the CRP between 
+            (normalized) joint angle velocity and the (normalized) joint angle. It then computes the CRP between 
             specified pairs of joints (angles_combinations) by unwrapping the difference 
             between their phases. If plotting is enabled, it generates plots of the CRP 
             over time for the specified trial(s).
@@ -509,11 +528,14 @@ class CoordinationMetrics():
         #compute the phase for each joint
         for d in data:
             for angle, angle_vel in zip(self.list_name_angles, self.list_name_velocities):
-                d[f"{angle}_phase"] = np.arctan2(d[angle_vel],d[angle])
+                pos, vel = d[angle], d[angle_vel]
+                if normalize:
+                    pos, vel = _range_normalize(pos), _range_normalize(vel)
+                d[f"{angle}_phase"] = np.arctan2(vel, pos)
 
             for a1, a2 in self.angles_combinations:
                 #create column and fill with NaN
-                d['CRP_'+a1+'_'+a2] = np.NaN
+                d['CRP_'+a1+'_'+a2] = np.nan
                 #compute relative phase, without considering the first row that is NaN
                 d.loc[1:, 'CRP_'+a1+'_'+a2] = np.unwrap(d.loc[1:, a1+'_phase'] - d.loc[1:, a2+'_phase'])
 
@@ -658,7 +680,7 @@ class CoordinationMetrics():
         for a1, a2 in self.angles_combinations:
             for d in data:
                 #create column and fill with NaN
-                d['CrossCorr_'+a1+'_'+a2] = np.NaN
+                d['CrossCorr_'+a1+'_'+a2] = np.nan
                 #compute cross-correlation
                 d['CrossCorr_'+a1+'_'+a2] = np.correlate(d[a1],d[a2], mode='same')
                 d['CrossCorr_Lag']=np.arange(-len(d)//2,len(d)//2)
@@ -1108,168 +1130,192 @@ class CoordinationMetrics():
         
         return dtw_results
     
-    def compute_jcvpca(self, coord_metric, plot=True, n_pca=None):
+    def compute_jcvpca(self, coord_metric, plot=True, n_pca=None, standardize=False):
         """
-        Compute Joint Contribution Variation using PCA (JCVPCA).
+        Compute the Joint Contribution Variation based on PCA (JcvPCA) between two datasets
+        (Dubois et al., PLOS ONE 2025, https://doi.org/10.1371/journal.pone.0325792).
+
+        This dataset is the reference (A). A PCA is computed on A, the second dataset (B) is
+        projected in the PC space of A, and a PCA is computed on the projected data. Expressing
+        these PCs back in joint space gives the Joint Reprojection Weights (JRW) of B, which are
+        compared with the absolute PC weights of A.
 
         Parameters:
-            coord_metric : object
-                An object that provides the method `get_concatenate_data()` to retrieve the data for PCA.
+            coord_metric : CoordinationMetrics
+                The second dataset (B). It must contain the same joints as this dataset.
             plot : bool, optional
-                If True, the function will generate and display plots of the PCA results. Default is True.
+                If True, the function will generate and display plots of the results. Default is True.
             n_pca : int, optional
-                Number of principal components to compute. If None, it defaults to the number of degrees of freedom (self.n_dof).
-        
-        Returns:
-            subspaceA : numpy.ndarray
-                The PCA subspace of the reference dataset.
-            res : numpy.ndarray
-                The absolute values of the projection of the second dataset in the PCA subspace.
-            sub : numpy.ndarray
-                The difference between the absolute values of the PCA subspaces of the two datasets.
-        """
-        
+                Number of principal components to compute (1 <= n_pca <= number of joints).
+                If None, it defaults to the number of degrees of freedom (self.n_dof).
+            standardize : bool, optional
+                If False (default, as in the article), joint angles are only centered before PCA.
+                If True, each joint of A is also scaled to unit variance, and the same scaling
+                (from A) is applied to B before projection.
 
+        Returns:
+            subspaceA : numpy.ndarray, shape (n_pca, n_dof)
+                The PCs of the reference dataset (one PC per row).
+            res : numpy.ndarray, shape (n_pca, n_dof)
+                The Joint Reprojection Weights of the second dataset (absolute values).
+            sub : numpy.ndarray, shape (n_pca, n_dof)
+                The JcvPCA: res - |subspaceA|. Positive values mean that the joint contributes
+                more to the PC in the second dataset than in the reference.
+
+        Notes:
+            The JcvPCA weighted by the explained variance of each PC of A is stored in
+            ``self.jcvpca_weighted`` (shape (n_pca, n_dof)), and the explained variance
+            ratios of A in ``self.jcvpca_explained_variance``.
+        """
         if n_pca is None:
             n_pca = self.n_dof
+        if not 1 <= n_pca <= self.n_dof:
+            raise ValueError(f"n_pca must be between 1 and {self.n_dof} (number of joints), got {n_pca}.")
+        missing = set(self.list_name_angles) - set(coord_metric.get_list_name_angles())
+        if missing:
+            raise ValueError(f"Joints {sorted(missing)} are missing from dataset '{coord_metric.get_name()}'.")
 
-        # 1) Compute PCA on datasetA, the reference 
-        subspaceA, varA = self.get_pca_subspace(n_components=n_pca)
+        angles = list(self.list_name_angles)
+        dataA = self.get_concatenate_data()[angles].to_numpy(dtype=float)
+        dataB = coord_metric.get_concatenate_data()[angles].to_numpy(dtype=float)
+        if standardize:
+            scaler = StandardScaler().fit(dataA)
+            dataA, dataB = scaler.transform(dataA), scaler.transform(dataB)
 
-        # 2) Project 2nd dataset in the PCA subspace
-        dataB = coord_metric.get_concatenate_data()
-        dataB_transformed = np.matmul(dataB[self.list_name_angles].to_numpy(), subspaceA.T)
+        # 1) PCA on dataset A, the reference
+        subspaceA, varA = get_pca_frame(dataA, n_components=n_pca)
 
-       
-        
-        # 3) Compute a PCA on these transformed data
+        # 2) Project dataset B in the PC space of A
+        dataB_transformed = np.matmul(dataB, subspaceA.T)
 
-        subspaceB, varB = get_pca_frame(dataB_transformed)
-   
+        # 3) PCA on the projected data, with the same number of components
+        subspaceB, varB = get_pca_frame(dataB_transformed, n_components=n_pca)
 
-        # 4) Express depening on the joints
+        # 4) Express B's PCs in joint space (Joint Reprojection Weights) and compare with A
         res = np.absolute(np.matmul(subspaceB, subspaceA))
         sub = res - np.absolute(subspaceA)
 
-        # 5) Compute the difference reported to the explained variance
-        res_prop = np.array([sub[0, :] * varA[0], sub[1, :] * varA[1]]).flatten()
-
-
+        # 5) Weight the difference by the explained variance of each PC of A
+        res_prop = sub * varA[:, np.newaxis]
+        self.jcvpca_weighted = res_prop
+        self.jcvpca_explained_variance = varA
 
         if plot:
-            fig, ax = plt.subplots(7)
-            plt.suptitle('Absolute values')
-    
-            ax[0].set_title(" PC1 %.2f" % varA[0])
-            ax[1].set_title(" PC2 %.2f" % varA[1])
-            ax[0].set_ylim([-0.5, 1.1])
-            ax[1].set_ylim([-0.5, 1.1])
+            x = np.arange(len(angles))
+            fig, ax = plt.subplots(n_pca, 3, squeeze=False, sharey=True,
+                                   figsize=(10, 2.5 * n_pca))
+            fig.suptitle('JcvPCA: ' + coord_metric.get_name() + ' vs ' + self.get_name() + ' (reference)')
+            for j in range(n_pca):
+                ax[j, 0].bar(x, np.absolute(subspaceA[j, :]))
+                ax[j, 0].set_ylabel('PC%d (%.2f)' % (j + 1, varA[j]))
+                ax[j, 1].bar(x, res[j, :])
+                ax[j, 2].bar(x, sub[j, :], color='orange')
+                for k in range(3):
+                    ax[j, k].set_xticks(x)
+                    ax[j, k].set_xticklabels(angles)
+                    ax[j, k].axhline(0, color='black', linewidth=0.5)
+            ax[0, 0].set_title('|PC weights| ' + self.get_name())
+            ax[0, 1].set_title('Reprojection weights ' + coord_metric.get_name())
+            ax[0, 2].set_title('JcvPCA (difference)')
+            ax[0, 0].set_ylim([-1.1, 1.1])
+            fig.tight_layout()
 
-            ax[0].set_ylabel(coord_metric.get_name())
-   
-            ax[0].bar(np.arange(len(subspaceA[0, :])), np.absolute(subspaceA[0, :]))
-            ax[0].set_xticks(np.arange(len(self.list_name_angles)))
-            ax[0].set_xticklabels(self.list_name_angles)
-
-            ax[1].bar(np.arange(len(subspaceA[1, :])), np.absolute(subspaceA[1, :]))
-            ax[1].set_xticks(np.arange(len(self.list_name_angles)))
-            ax[1].set_xticklabels(self.list_name_angles)
-
-            ax[2].set_title('PC1')
-            ax[2].set_ylabel(coord_metric.get_name())
-            ax[2].bar(np.arange(len(res[0, :])), res[0, :])
-            ax[2].set_xticks(np.arange(len(self.list_name_angles)))
-            ax[2].set_xticklabels(self.list_name_angles)
-            ax[3].set_title('PC2')
-            ax[3].bar(np.arange(len(res[1, :])), res[1, :])
-            ax[3].set_xticks(np.arange(len(self.list_name_angles)))
-            ax[3].set_xticklabels(self.list_name_angles)
-            ax[2].set_ylim([-0.5, 1.1])
-            ax[3].set_ylim([-0.5, 1.1])
-
-            # print(res)
-            ax[4].set_title('PC1')
-            ax[4].set_ylabel('Diff ' + coord_metric.get_name() +
-                        '- ' + self.get_name())
-
-            ax[4].bar(np.arange(len(sub[0, :])), sub[0, :], color='orange')
-            ax[4].set_xticks(np.arange(len(self.list_name_angles)))
-            ax[4].set_xticklabels(self.list_name_angles)
-
-            ax[5].set_title('PC2')
-            ax[5].bar(np.arange(len(sub[1, :])), sub[1, :], color='orange')
-            ax[5].set_xticks(np.arange(len(self.list_name_angles)))
-            ax[5].set_xticklabels(self.list_name_angles)
-
-            # Create a list of strings that contains n times 'PC1_n' and n times 'PC2_n'
-            bins = [f'PC1_{i}' for i in self.list_name_angles] + [f'PC2_{i}' for i in self.list_name_angles]
-            ax[6].bar(bins, res_prop)
-            ax[6].set_title('Difference reported to the explained variance')
-            ax[4].set_ylim([-0.5, 1.1])
-            ax[5].set_ylim([-0.5, 1.1])
-            ax[6].set_ylim([-0.5, 1.1])
-
-            max_x =max_y= min_x= min_y = 0
-            for axs in ax:
-                lim_x, lim_y = max(axs.get_xlim()), max(axs.get_ylim())
-                if lim_y > max_y:
-                    max_y = lim_y
-                lim_x, lim_y = min(axs.get_xlim()), min(axs.get_ylim())
-                if lim_y < min_y:
-                    min_y = lim_y
-            plt.setp(fig.get_axes(), ylim=(min_y - 0.2, max_y + 0.2))
-
+            fig2, ax2 = plt.subplots(figsize=(max(6, n_pca * len(angles) * 0.6), 3))
+            bins = [f'PC{j + 1}_{a}' for j in range(n_pca) for a in angles]
+            ax2.bar(bins, res_prop.flatten())
+            ax2.axhline(0, color='black', linewidth=0.5)
+            ax2.set_title('JcvPCA weighted by the explained variance of each PC')
+            ax2.tick_params(axis='x', rotation=45)
+            fig2.tight_layout()
             plt.show()
 
         return subspaceA, res, sub
     
-    def compute_jsvcrp(self, coord_metric, plot=False):
+    def compute_jsvcrp(self, coord_metric, plot=False, normalize_time=True, n_points=101):
         """
-        Compute the Joint Synchronization Variation based on Continuous Relative Phase (JSvCRP) between two datasets.
-        
+        Compute the Joint Synchronization Variation based on Continuous Relative Phase (JsvCRP)
+        between two datasets (Dubois et al., PLOS ONE 2025, https://doi.org/10.1371/journal.pone.0325792).
+
+        For each pair of joints, the JsvCRP is the area between the mean CRP curve of this
+        (reference) dataset and the mean CRP curve of ``coord_metric``.
+
         Parameters:
-            coord_metric : object 
-                An object containing the second dataset with a method to compute continuous relative phase.
-            plot :bool
-                If True, a heatmap of the JSvCRP will be plotted. Default is False.
-        
+            coord_metric : CoordinationMetrics
+                The second dataset. It must contain the same joints as this dataset.
+            plot : bool, optional
+                If True, a heatmap of the JsvCRP will be plotted. Default is False.
+            normalize_time : bool, optional
+                If True (default), each trial is resampled on normalized time (0 to 1, i.e.
+                0-100 % of the movement) so that trials and datasets of different durations
+                can be compared; the result is then in radians (equivalently, the mean absolute
+                CRP difference over the movement). If False, trials are resampled on absolute time
+                since movement onset, over the duration common to all trials, and the result
+                is in rad.s.
+            n_points : int, optional
+                Number of samples of the common time grid. Default is 101.
+
         Returns:
-            pd.DataFrame: A DataFrame containing the JSvCRP values for each pair of angles.
-        
+            pd.DataFrame: A symmetric DataFrame (joints x joints) containing the JsvCRP values
+            for each pair of joints (0 on the diagonal).
+
         Notes:
-            - The method computes the Continuous Relative Phase (CRP) for both datasets.
-            - The JSvCRP is calculated as the integral of the absolute difference between the CRP values of the two datasets.
-            - The resulting JSvCRP values are stored in a DataFrame with angles as both rows and columns.
-            - If `plot` is True, a heatmap of the JSvCRP values is displayed.
+            - CRP is computed with angle and velocity normalized to [-1, 1] in each trial.
+            - The mean CRP curve of each dataset is the circular mean across trials, so that
+              CRP values that differ by a multiple of 2*pi are treated as identical.
+            - The difference between the two mean curves is wrapped to [-pi, pi] before
+              taking its absolute value and integrating over time.
         """
-        
+        missing = set(self.list_name_angles) - set(coord_metric.get_list_name_angles())
+        if missing:
+            raise ValueError(f"Joints {sorted(missing)} are missing from dataset '{coord_metric.get_name()}'.")
 
-        # Compute the CRP for both datasets
-        crp1 = self.compute_continuous_relative_phase()
-        crp2 = coord_metric.compute_continuous_relative_phase()
-        
-        crp1=pd.concat(crp1)
-        crp2=pd.concat(crp2)
+        trials1 = self.compute_continuous_relative_phase()
+        trials2 = coord_metric.compute_continuous_relative_phase()
 
-        
-        # Compute the JSvCRP
-        res_jsvcrp = pd.DataFrame(index=self.list_name_angles, columns=self.list_name_angles)
+        def time_axis(d):
+            t = d["time"].to_numpy(dtype=float)
+            t = t - t[0]
+            return t / t[-1] if normalize_time else t
+
+        if normalize_time:
+            grid = np.linspace(0.0, 1.0, n_points)
+        else:
+            t_end = min(time_axis(d)[-1] for d in trials1 + trials2)
+            grid = np.linspace(0.0, t_end, n_points)
+
+        def mean_crp(trials, col):
+            # Resample each trial on the common grid, then take the circular mean across trials
+            resampled = []
+            for d in trials:
+                valid = d[col].notna().to_numpy()
+                t = time_axis(d)[valid]
+                crp = d[col].to_numpy(dtype=float)[valid]
+                # interpolate on the unwrapped signal to avoid artefacts at +/- pi jumps
+                resampled.append(np.interp(grid, t, np.unwrap(crp)))
+            resampled = np.vstack(resampled)
+            return np.angle(np.mean(np.exp(1j * resampled), axis=0))
+
+        res_jsvcrp = pd.DataFrame(0.0, index=list(self.list_name_angles), columns=list(self.list_name_angles))
+        self.mean_crp_curves = {}
         for a1, a2 in self.angles_combinations:
-            crp1_a = crp1['CRP_'+a1+'_'+a2].dropna()
-            crp2_a = crp2['CRP_'+a1+'_'+a2].dropna()
-            jsvcrp = np.trapz(np.abs(crp1_a - crp2_a))
+            col = 'CRP_' + a1 + '_' + a2
+            m1 = mean_crp(trials1, col)
+            m2 = mean_crp(trials2, col)
+            self.mean_crp_curves[(a1, a2)] = (grid, m1, m2)
+            diff = np.angle(np.exp(1j * (m1 - m2)))  # wrap to [-pi, pi]
+            jsvcrp = _trapezoid(np.abs(diff), grid)
             res_jsvcrp.loc[a1, a2] = jsvcrp
             res_jsvcrp.loc[a2, a1] = jsvcrp
-        res_jsvcrp = res_jsvcrp.replace(np.nan, 0)
-        print(res_jsvcrp)
+
         if plot:
             fig, ax = plt.subplots()
             # Generate a mask for the upper triangle
             mask = np.triu(np.ones_like(res_jsvcrp, dtype=bool))
             sns.heatmap(data=res_jsvcrp, ax=ax, mask=mask, annot=True, cmap='coolwarm')
-            ax.set_title('Joint Synchronization Variation based on Continuous Relative Phase')
-            ax.set_xlabel('Joint Pairs')
-            ax.set_ylabel('JSvCRP')
+            ax.set_title('Joint Synchronization Variation based on Continuous Relative Phase\n'
+                         + self.get_name() + ' vs ' + coord_metric.get_name())
+            unit = 'rad' if normalize_time else 'rad.s'
+            ax.collections[0].colorbar.set_label('JsvCRP (' + unit + ')')
             plt.show()
 
         return res_jsvcrp

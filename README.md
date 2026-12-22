@@ -40,6 +40,35 @@ A complete example on simulated data is given in [test_coord_metrics.py](test_co
 Simulated datasets can be generated (and customized) with
 [tests/generate_testing_dataset.py](tests/generate_testing_dataset.py).
 
+## Example results
+
+The figures below are produced by the toolbox on the simulated datasets of `tests/`
+(3 joints, 5 trials per dataset). They can be regenerated with
+`python docs/make_readme_figures.py`.
+
+**Input data:** joint angles of all trials of a dataset (`plot_joints_angles`).
+
+<p align="center"><img src="docs/images/joint_angles.png" width="55%" alt="Joint angles of the 5 trials of dataset 1"></p>
+
+**Single-dataset metrics:** Continuous Relative Phase between two joints for each trial
+(`compute_continuous_relative_phase`), and angle-angle plots of every pair of joints
+(`compute_angle_angle_plot`).
+
+<p align="center">
+  <img src="docs/images/crp.png" width="45%" alt="Continuous Relative Phase between joint 1 and joint 2">
+  <img src="docs/images/angle_angle.png" width="45%" alt="Angle-angle plots">
+</p>
+
+**Comparing two datasets:** JcvPCA shows how much each joint contributes to each principal
+component in the second dataset compared with the reference (positive: the joint is used more).
+JsvCRP measures, for each pair of joints, how much their synchronization changes (area between
+the mean CRP curves of the two datasets).
+
+<p align="center">
+  <img src="docs/images/jcvpca.png" width="58%" alt="JcvPCA: change of joint contribution to PC1 and PC2">
+  <img src="docs/images/jsvcrp.png" width="38%" alt="JsvCRP heatmap for each pair of joints">
+</p>
+
 ## Input data format
 
 One CSV file per trial, comma-separated, with a header row:

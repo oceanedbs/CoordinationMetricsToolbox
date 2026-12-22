@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.abspath('..'))
 project = 'CoordinationMetricsToolbox'
 copyright = '2024, Océane DUBOIS'
 author = 'Océane DUBOIS'
-release = '00.01'
+release = '0.2.0'
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration

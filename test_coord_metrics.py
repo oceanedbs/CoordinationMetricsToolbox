@@ -27,7 +27,7 @@ def load_dataset(folder_name, name, seed):
     if not files:
         print(f"No CSV file in {folder}: generating a simulated dataset.")
         files = sorted(generate_test_data(n=5, folder_name=folder_name, root=TESTS_DIR, seed=seed))
-    return cm.CoordinationMetrics(files, name=name, end_effector=True)
+    return cm.CoordinationMetrics(files, name=name, end_effector=True, deg=False)
 
 
 if __name__ == "__main__":

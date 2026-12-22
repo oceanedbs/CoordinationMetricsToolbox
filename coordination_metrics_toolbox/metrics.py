@@ -842,7 +842,8 @@ class CoordinationMetrics():
             plot : bool, optional
                 If True, plots the cross-correlation results. Defaults to False.
             normalize : bool, optional
-                If True, normalizes the data before computing cross-correlation. Defaults to False.
+                If True, each joint angle is z-scored (zero mean, unit variance) before computing the
+                cross-correlation. The stored joint angles are not modified. Defaults to False.
 
         Returns:
             data : list
@@ -864,18 +865,15 @@ class CoordinationMetrics():
             data = [self.data_joints_angles[trial]]
             title = f"Trial {trial}"
 
-        # Normalize the data
-        if normalize:
-            for d in data:
-                for col in self.list_name_angles:
-                    d[col] = (d[col] - d[col].mean()) / d[col].std()
+        def signal(d, col):
+            # Normalize a copy of the signal: the stored joint angles must not be modified
+            x = d[col]
+            return (x - x.mean()) / x.std() if normalize else x
 
         for a1, a2 in self.angles_combinations:
             for d in data:
-                #create column and fill with NaN
-                d['CrossCorr_'+a1+'_'+a2] = np.nan
                 #compute cross-correlation
-                d['CrossCorr_'+a1+'_'+a2] = np.correlate(d[a1],d[a2], mode='same')
+                d['CrossCorr_'+a1+'_'+a2] = np.correlate(signal(d, a1), signal(d, a2), mode='same')
                 d['CrossCorr_Lag']=np.arange(-len(d)//2,len(d)//2)
                 
         if plot:

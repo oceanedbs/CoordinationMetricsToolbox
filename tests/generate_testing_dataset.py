@@ -4,7 +4,6 @@ import random
 import numpy as np
 import pandas as pd
 
-list_file_paths = []
 noise_freq = 0.05
 noise_phase = 0.1
 
@@ -76,16 +75,22 @@ def forward_kinematics_3_joint(theta1, theta2, theta3, L1, L2, L3):
 
 
 # Generate n samples files for testing
-def generate_test_data(n=1, plot = False, folder_name = 'test_dataset'): 
+def generate_test_data(n=1, plot = False, folder_name = 'test_dataset', root = 'tests', seed = 42):
     
-    # Write the data to a file in a folder test_dataset
+    """
+    Generate `n` CSV files (one per trial) of 3 sinusoidal joint angles and the
+    corresponding end-effector position, in the folder `root`/`folder_name`.
+    Returns the list of the generated file paths.
+    """
+    list_file_paths = []
     # Create the directory if it doesn't exist
-    os.makedirs('tests/'+folder_name, exist_ok=True) 
-    np.random.seed(42)  # For reproducibility
+    os.makedirs(os.path.join(root, folder_name), exist_ok=True)
+    np.random.seed(seed)  # For reproducibility
+    random.seed(seed)
     t = np.linspace(0, 10, 1000)  # 100 time points from 0 to 10
     
     for i in range(n):
-        file_path = os.path.join('tests', folder_name, 'test_data_'+str(i)+'.csv')
+        file_path = os.path.join(root, folder_name, 'test_data_'+str(i)+'.csv')
 
         # Generate random data for testing
         frequencies = [0.1+random.uniform(-noise_freq, noise_freq), 0.2+random.uniform(-noise_freq, noise_freq), 0.3+random.uniform(-noise_freq, noise_freq)]  # Different frequencies for the 3 joints
@@ -115,4 +120,5 @@ def generate_test_data(n=1, plot = False, folder_name = 'test_dataset'):
     return list_file_paths
 
 if __name__ == "__main__":
-    file_list = generate_test_data(5, False, 'test_dataset2')
+    # Run from the root of the repository
+    file_list = generate_test_data(5, False, 'test_dataset2', seed=2)

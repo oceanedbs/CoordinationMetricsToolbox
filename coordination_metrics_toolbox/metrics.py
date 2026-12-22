@@ -93,7 +93,8 @@ class CoordinationMetrics():
     end_effector : bool
         Flag indicating if the data contains end-effector data.
     deg : bool
-        Flag indicating if the angles are in degrees.
+        Flag indicating if the angles in the input files are in degrees. If True, they are
+        converted to radians when loaded. Internally, angles are always in radians.
     freq : float
         Frequency of the data.
     data_joints_angles : list
@@ -167,7 +168,9 @@ class CoordinationMetrics():
         end_effector : bool, optional
             Flag indicating if the data contains end-effector data. Defaults to False.
         deg : bool, optional
-            Flag indicating if the angles are in degrees. Defaults to True.
+            True (default) if the angles in the input files are in degrees: they are converted
+            to radians when loaded. False if they are already in radians. Internally, angles
+            are always in radians (and angular velocities in rad/s).
         freq : float, optional
             Frequency of the data. Defaults to None.
 
@@ -195,8 +198,8 @@ class CoordinationMetrics():
         self.rename_time_column()
         self.set_n_dof()
 
-        # Convert angles to radians if necessary
-        if not deg:
+        # Angles are stored in radians: convert them if the input is in degrees
+        if deg:
             self.convert_angles_to_radians()
 
         # If end effector is provided, rename columns and compute velocity
@@ -402,7 +405,7 @@ class CoordinationMetrics():
             ValueError: If the trial index is out of range.
             The plot will display the joint angles over time for the specified trial(s).
             The x-axis represents time, and the y-axis represents the joint angles.
-            The y-axis label will indicate whether the angles are in degrees or radians.
+            The y-axis is in radians (angles are converted to radians when loaded).
             The plot title will include the name of the trial(s) and, if available, the name of the dataset.
         """
         
@@ -427,10 +430,7 @@ class CoordinationMetrics():
                     df.plot(x="time", y=angle, ax=ax, color=c[i])
             ax.legend(self.list_name_angles)
             ax.set_xlabel("Time")
-            if self.deg:
-                ax.set_ylabel("Angle (degrees)")
-            else:
-                ax.set_ylabel("Angle (radians)")
+            ax.set_ylabel("Angle (rad)")
             if self.name is not None:
                 fig.suptitle(f"Joint angles for {self.name}")
             else:
@@ -470,10 +470,7 @@ class CoordinationMetrics():
                 df.plot(x="time", y=f"{angle}_velocity", ax=ax, color=c[i])
         ax.legend(self.list_name_angles)
         ax.set_xlabel("Time")
-        if self.deg:
-            ax.set_ylabel("Angular Velocity (degrees/s)")
-        else:
-            ax.set_ylabel("Angular Velocity (radians/s)")
+        ax.set_ylabel("Angular velocity (rad/s)")
 
         fig.suptitle("Joint angular velocities \n"+title + '\n' + self.name)
         plt.show()

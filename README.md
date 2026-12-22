@@ -80,7 +80,8 @@ One CSV file per trial, comma-separated, with a header row:
 - The first column is time (in seconds); the following columns are joint angles.
 - The last three columns (in italics) are the end-effector position. They are optional: pass
   `end_effector=True` when they are present. Some metrics need them.
-- Use `deg=False` if the angles are given in degrees and must be converted to radians.
+- Joint angles are expected in degrees by default (`deg=True`) and are converted to radians;
+  use `deg=False` if they are already in radians. All results are in radians (rad/s for velocities).
 
 ## Available metrics
 

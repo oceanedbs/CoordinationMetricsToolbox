@@ -32,7 +32,7 @@ def run(name, fn, *args, **kwargs):
 
 def dataset(folder, name):
     files = sorted(glob.glob(os.path.join(ROOT, "tests", folder, "*.csv")))
-    return cm.CoordinationMetrics(files, name=name, end_effector=True)
+    return cm.CoordinationMetrics(files, name=name, end_effector=True, deg=False)
 
 
 if __name__ == "__main__":

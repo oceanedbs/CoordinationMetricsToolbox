@@ -50,14 +50,12 @@ The figures below are produced by the toolbox on the simulated datasets of `test
 
 <p align="center"><img src="docs/images/joint_angles.png" width="55%" alt="Joint angles of the 5 trials of dataset 1"></p>
 
-**Single-dataset metrics:** Continuous Relative Phase between two joints for each trial
-(`compute_continuous_relative_phase`), and angle-angle plots of every pair of joints
+**Single-dataset metrics:** Continuous Relative Phase of each pair of joints, one line per trial
+(`compute_continuous_relative_phase`, y axis in multiples of π), and angle-angle plots of every pair of joints
 (`compute_angle_angle_plot`).
 
-<p align="center">
-  <img src="docs/images/crp.png" width="45%" alt="Continuous Relative Phase between joint 1 and joint 2">
-  <img src="docs/images/angle_angle.png" width="45%" alt="Angle-angle plots">
-</p>
+<p align="center"><img src="docs/images/crp.png" width="90%" alt="Continuous Relative Phase of each pair of joints"></p>
+<p align="center"><img src="docs/images/angle_angle.png" width="50%" alt="Angle-angle plots of each pair of joints"></p>
 
 **Comparing two datasets:** JcvPCA shows how much each joint contributes to each principal
 component in the second dataset compared with the reference (positive: the joint is used more).

@@ -7,6 +7,8 @@ import seaborn as sns
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 import math
+import functools
+from matplotlib.ticker import MultipleLocator, FuncFormatter
 from fastdtw import fastdtw
 
 def _range_normalize(x):
@@ -22,6 +24,85 @@ def _trapezoid(y, x):
     if hasattr(np, "trapezoid"):
         return np.trapezoid(y, x)
     return np.trapz(y, x)
+
+
+#%% Plot style
+
+# Style applied to the figures of the toolbox only (the global matplotlib style is not modified)
+_PLOT_RC = {
+    "figure.dpi": 100,
+    "savefig.dpi": 150,
+    "figure.facecolor": "white",
+    "figure.constrained_layout.use": True,
+    "font.size": 10,
+    "axes.titlesize": 10.5,
+    "axes.labelsize": 10,
+    "axes.edgecolor": "#5A5A5A",
+    "axes.labelcolor": "#262626",
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.grid": True,
+    "axes.axisbelow": True,
+    "grid.color": "#E8E8E8",
+    "grid.linewidth": 0.8,
+    "xtick.color": "#5A5A5A",
+    "ytick.color": "#5A5A5A",
+    "legend.frameon": False,
+    "lines.linewidth": 1.6,
+    "lines.solid_capstyle": "round",
+}
+_PAIR_PALETTE = "Set2"
+_TEXT_COLOR = "#262626"
+_POS_COLOR, _NEG_COLOR = "#C44E52", "#4C72B0"
+
+
+def _styled(method):
+    """Decorator: run a plotting method with the style of the toolbox."""
+    @functools.wraps(method)
+    def wrapper(*args, **kwargs):
+        with plt.rc_context(_PLOT_RC):
+            return method(*args, **kwargs)
+    return wrapper
+
+
+def _suptitle(fig, title, subtitle=None):
+    """Bold figure title, with an optional second line in regular weight."""
+    # mathtext renders "-" as a spaced minus sign: use a typographic hyphen instead
+    bold = r"$\bf{" + title.replace(" ", r"\ ").replace("_", r"\_").replace("-", "\u2010") + "}$"
+    fig.suptitle(bold + ("\n" + subtitle if subtitle else ""), fontsize=11.5, color=_TEXT_COLOR)
+
+
+def _pi_label(value, _pos=None):
+    """Format a value in radians as a multiple of pi/2."""
+    k = int(round(value / (np.pi / 2)))
+    if k == 0:
+        return "0"
+    num, den = (k, 2) if k % 2 else (k // 2, 1)
+    sign = "-" if num < 0 else ""
+    num = abs(num)
+    top = "π" if num == 1 else f"{num}π"
+    return sign + (top if den == 1 else f"{top}/2")
+
+
+def _pi_axis(ax):
+    """Put y ticks at multiples of pi/2 (or pi when the range is large)."""
+    low, high = ax.get_ylim()
+    span = high - low
+    if span <= 3 * np.pi:
+        base = np.pi / 2
+    elif span <= 8 * np.pi:
+        base = np.pi
+    else:
+        return
+    ax.yaxis.set_major_locator(MultipleLocator(base))
+    ax.yaxis.set_major_formatter(FuncFormatter(_pi_label))
+
+
+def _rotate_if_long(ax, max_chars=40):
+    """Rotate the x tick labels when they would overlap."""
+    labels = [t.get_text() for t in ax.get_xticklabels()]
+    if sum(len(t) for t in labels) > max_chars:
+        plt.setp(ax.get_xticklabels(), rotation=30, ha="right", rotation_mode="anchor")
 
 
 def generate_palette(n):
@@ -213,6 +294,133 @@ class CoordinationMetrics():
         return None
 
 
+    #%% Plotting helpers
+
+    def _joint_colors(self):
+        """Color of each joint, identical in all the figures of the toolbox."""
+        names = list(self.list_name_angles)
+        return dict(zip(names, sns.color_palette("deep", len(names))))
+
+    def _pair_colors(self):
+        """Color of each pair of joints, identical in all the figures of the toolbox."""
+        keys = [f"{a1}_{a2}" for a1, a2 in self.angles_combinations]
+        return dict(zip(keys, sns.color_palette(_PAIR_PALETTE, len(keys))))
+
+    def _subtitle(self, title, n_trials=None):
+        """Second line of the figure titles: dataset name and trials used."""
+        if n_trials is not None and n_trials > 1:
+            title = f"{title} (n = {n_trials})"
+        return f"{self.name}  ·  {title}"
+
+    def _plot_time_series(self, data, columns, ylabel, name, title):
+        """Plot one signal per joint over time, for one or several trials."""
+        colors = self._joint_colors()
+        single = len(data) == 1
+        fig, ax = plt.subplots(figsize=(7.5, 4))
+        for k, df in enumerate(data):
+            for angle, col in zip(self.list_name_angles, columns):
+                ax.plot(df["time"], df[col], color=colors[angle],
+                        lw=1.9 if single else 1.2, alpha=0.95 if single else 0.6,
+                        label=angle if k == 0 else None)
+        ax.axhline(0, color="#5A5A5A", lw=0.6, zorder=0)
+        ax.margins(x=0)
+        ax.set_xlabel("Time (s)")
+        ax.set_ylabel(ylabel)
+        leg = ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), handlelength=1.5)
+        for line in leg.get_lines():
+            line.set_alpha(1)
+            line.set_linewidth(2.5)
+        _suptitle(fig, name, self._subtitle(title, len(data)))
+        return fig
+
+    def _plot_pairs(self, data, x_col, prefix, xlabel, ylabel, name, title, pi_axis=False):
+        """One panel per pair of joints, with one line per trial."""
+        pairs = self.angles_combinations
+        n = len(pairs)
+        if n == 0:
+            return None
+        ncols = min(n, 3)
+        nrows = int(np.ceil(n / ncols))
+        fig, axes = plt.subplots(nrows, ncols, figsize=(4.1 * ncols, 3.2 * nrows),
+                                 sharex=True, sharey=True, squeeze=False)
+        colors = self._pair_colors()
+        single = len(data) == 1
+        for ax, (a1, a2) in zip(axes.flat, pairs):
+            for d in data:
+                ax.plot(d[x_col], d[prefix + a1 + "_" + a2], color=colors[f"{a1}_{a2}"],
+                        lw=1.9 if single else 1.2, alpha=0.95 if single else 0.7)
+            ax.set_title(f"{a1} – {a2}")
+            ax.margins(x=0)
+        for ax in axes.flat[n:]:
+            ax.set_visible(False)
+        if pi_axis:
+            _pi_axis(axes.flat[0])
+        fig.supxlabel(xlabel, fontsize=10)
+        fig.supylabel(ylabel, fontsize=10)
+        _suptitle(fig, name, self._subtitle(title, len(data)))
+        return fig
+
+    def _plot_angle_angle(self, trials, title):
+        """Angle-angle plots of every pair of joints (lower triangle), one line per trial."""
+        names = list(self.list_name_angles)
+        m = len(names) - 1
+        if m < 1:
+            return None
+        fig, axes = plt.subplots(m, m, figsize=(2.9 * m + 0.6, 2.9 * m + 0.4), squeeze=False)
+        palette = sns.color_palette("crest", len(trials)) if len(trials) > 1 else [sns.color_palette("deep")[0]]
+        for i in range(m):
+            for j in range(m):
+                ax = axes[i, j]
+                if j > i:
+                    ax.set_visible(False)
+                    continue
+                jx, jy = names[j], names[i + 1]
+                for d, c in zip(trials, palette):
+                    ax.plot(d[jx], d[jy], color=c, lw=1.4, alpha=0.85)
+                    ax.plot(d[jx].iloc[0], d[jy].iloc[0], "o", color=c, ms=4,
+                            markeredgecolor="white", markeredgewidth=0.6)
+                if i == m - 1:
+                    ax.set_xlabel(f"{jx} (rad)")
+                if j == 0:
+                    ax.set_ylabel(f"{jy} (rad)")
+        _suptitle(fig, "Angle-angle plots", self._subtitle(title, len(trials)) + "  ·  ● start")
+        return fig
+
+    def _plot_metric(self, df, x, y, ylabel, name, title, per="pair"):
+        """Bar plot of a scalar metric per joint or pair of joints: mean ± SD over trials, and one dot per trial."""
+        df = df.copy()
+        df[y] = pd.to_numeric(df[y], errors="coerce")
+        if per == "pair":
+            keys = [f"{a1}_{a2}" for a1, a2 in self.angles_combinations]
+            labels = {f"{a1}_{a2}": f"{a1} – {a2}" for a1, a2 in self.angles_combinations}
+            colors = self._pair_colors()
+        else:
+            keys = list(self.list_name_angles)
+            labels = {k: k for k in keys}
+            colors = self._joint_colors()
+        keys = [k for k in keys if k in set(df[x])]
+        n_trials = df["trial"].nunique() if "trial" in df else 1
+        fig, ax = plt.subplots(figsize=(max(3.8, 1.15 * len(keys) + 1.8), 3.9))
+        sns.barplot(data=df, x=x, y=y, order=keys, hue=x, hue_order=keys,
+                    palette=[colors[k] for k in keys], legend=False, width=0.62, saturation=1,
+                    errorbar="sd" if n_trials > 1 else None, capsize=0.18,
+                    err_kws={"linewidth": 1.2, "color": "#3A3A3A"}, ax=ax)
+        if n_trials > 1:
+            sns.stripplot(data=df, x=x, y=y, order=keys, color="#2B2B2B", size=3.8,
+                          jitter=0.12, alpha=0.75, ax=ax)
+        ax.axhline(0, color="#5A5A5A", lw=0.8)
+        ax.set_xticks(range(len(keys)))
+        ax.set_xticklabels([labels[k] for k in keys])
+        _rotate_if_long(ax)
+        ax.grid(axis="x", visible=False)
+        ax.set_xlabel("")
+        ax.set_ylabel(ylabel)
+        subtitle = self._subtitle(title, n_trials)
+        if n_trials > 1:
+            subtitle += "  ·  mean ± SD, dots: trials"
+        _suptitle(fig, name, subtitle)
+        return fig
+
     def load_csv_files(self):
         """Loads joint angle data from a list of CSV files.
 
@@ -394,6 +602,7 @@ class CoordinationMetrics():
 
     #%% Plotting functions
 
+    @_styled
     def plot_joints_angles(self, trial=None):
         """
         Plots the joint angles for the specified trial, all trials, or mean trial.
@@ -422,21 +631,10 @@ class CoordinationMetrics():
             data = [self.data_joints_angles[trial]]
             title = f"Trial {trial}"
 
-        fig, ax = plt.subplots()
-        c = generate_palette(self.n_dof)
-        #plot all trials
-        for df in data:
-            for i, angle in enumerate(self.list_name_angles):
-                    df.plot(x="time", y=angle, ax=ax, color=c[i])
-            ax.legend(self.list_name_angles)
-            ax.set_xlabel("Time")
-            ax.set_ylabel("Angle (rad)")
-            if self.name is not None:
-                fig.suptitle(f"Joint angles for {self.name}")
-            else:
-                fig.suptitle("Joint angles \n"+title + '\n' + self.name)    
+        self._plot_time_series(data, list(self.list_name_angles), "Angle (rad)", "Joint angles", title)
         plt.show()
     
+    @_styled
     def plot_joints_angular_velocity(self, trial=None):    
         """
         Plots the joint angular velocities for the specified trial.
@@ -462,21 +660,13 @@ class CoordinationMetrics():
             data = [self.data_joints_angles[trial]]
             title = f"Trial {trial}"
 
-        fig, ax = plt.subplots()
-        c = generate_palette(self.n_dof)
-        # plot all trials
-        for df in data:
-            for i, angle in enumerate(self.list_name_angles):
-                df.plot(x="time", y=f"{angle}_velocity", ax=ax, color=c[i])
-        ax.legend(self.list_name_angles)
-        ax.set_xlabel("Time")
-        ax.set_ylabel("Angular velocity (rad/s)")
-
-        fig.suptitle("Joint angular velocities \n"+title + '\n' + self.name)
+        self._plot_time_series(data, list(self.list_name_velocities), "Angular velocity (rad/s)",
+                               "Joint angular velocities", title)
         plt.show()
 
 #%% Inter-joint coordination metrics
 
+    @_styled
     def compute_continuous_relative_phase(self, trial=None, plot=False, normalize=True):
         """
         Compute the Continuous Relative Phase (CRP) for joint angles.
@@ -537,18 +727,14 @@ class CoordinationMetrics():
                 d.loc[1:, 'CRP_'+a1+'_'+a2] = np.unwrap(d.loc[1:, a1+'_phase'] - d.loc[1:, a2+'_phase'])
 
         #plot the CRP
-        if plot :      
-            for a1, a2 in self.angles_combinations:
-                fig, ax = plt.subplots()
-                for i, d in enumerate(data):
-                    d.plot(x='time', y='CRP_'+a1+'_'+a2, ax=ax, label="Trial "+str(i))
-                    ax.set_title('Continuous Relative Phase '+a1+'-'+a2 + '\n'+title + '\n' + self.name)
-                    ax.set_xlabel('Time')
-                    ax.set_ylabel('CRP (radians)')
-                plt.show()
+        if plot:
+            self._plot_pairs(data, 'time', 'CRP_', 'Time (s)', 'CRP (rad)',
+                             'Continuous Relative Phase', title, pi_axis=True)
+            plt.show()
         return data
 
 
+    @_styled
     def compute_angle_angle_plot(self, trial=None):
         """
         Generates an angle-angle plot for joint angles data.
@@ -576,12 +762,13 @@ class CoordinationMetrics():
             data = self.data_joints_angles[trial]
             title = f"Trial {trial}"
 
-        a = sns.pairplot(data, vars=self.list_name_angles, kind='scatter', corner=True, diag_kind='kde', plot_kws={'alpha':0.5})
-        a.fig.suptitle("Angle-Angle plot \n"+title + '\n' + self.name)  
+        trials = self.data_joints_angles if trial is None else [data]
+        self._plot_angle_angle(trials, title)
         plt.show()
     
         return data
 
+    @_styled
     def compute_principal_component_analysis(self, trial=None, plot=False, n_components=2):
         """
         Compute Principal Component Analysis (PCA) on joint angle data.
@@ -626,16 +813,25 @@ class CoordinationMetrics():
 
         #plot the PCA
         if plot:      
-            fig, ax = plt.subplots(n_components, 1)
-            if n_components == 1:
-                ax = [ax]   
-            for n in range(n_components):
-                ax[n].bar(self.list_name_angles, pca.components_[n])
-                ax[n].set_title(f'Principal Component {n+1} \n'+title + '\n' + self.name)
+            names = list(self.list_name_angles)
+            colors = self._joint_colors()
+            width = max(3.2, 0.85 * len(names) + 1.2)
+            fig, axes = plt.subplots(1, n_components, figsize=(width * n_components, 3.7),
+                                     sharey=True, squeeze=False)
+            for n, ax in enumerate(axes[0]):
+                ax.bar(names, pca.components_[n], color=[colors[a] for a in names], width=0.62)
+                ax.axhline(0, color="#5A5A5A", lw=0.8)
+                ax.set_title(f"PC{n + 1}  ({pca.explained_variance_ratio_[n]:.0%} of variance)")
+                ax.grid(axis="x", visible=False)
+                _rotate_if_long(ax)
+            axes[0, 0].set_ylim(-1.05, 1.05)
+            axes[0, 0].set_ylabel("Joint weight")
+            _suptitle(fig, "Principal Component Analysis", self._subtitle(title))
             plt.show()
     
         return pca
 
+    @_styled
     def compute_cross_correlation(self, trial=None, plot=False, normalize=False):
         """
         Compute the cross-correlation between joint angles for a given trial or all trials.
@@ -683,17 +879,13 @@ class CoordinationMetrics():
                 d['CrossCorr_Lag']=np.arange(-len(d)//2,len(d)//2)
                 
         if plot:
-            for a1, a2 in self.angles_combinations:
-                fig, ax = plt.subplots()
-                for i, d in enumerate(data):
-                    d.plot(x='CrossCorr_Lag', y='CrossCorr_'+a1+'_'+a2, ax=ax, label="Trial "+str(i))
-                ax.set_title(f'Cross-correlation {a1}-{a2} \n'+title + '\n' + self.name)
-                ax.set_xlabel('Lag Step')
-                ax.set_ylabel('Cross-correlation')
-                plt.show()
+            self._plot_pairs(data, 'CrossCorr_Lag', 'CrossCorr_', 'Lag (samples)', 'Cross-correlation',
+                             'Cross-correlation', title)
+            plt.show()
 
         return data
     
+    @_styled
     def compute_interjoint_coupling_interval(self, trial=None, plot=False):
         """
         Computes the Interjoint Coupling Interval (ICI) for the given trial or all trials.
@@ -734,7 +926,6 @@ class CoordinationMetrics():
         # Create an empty confusion matrix with the joint angles as columns and rows
         ici_results = pd.DataFrame(columns=['trial', 'joints', 'ICI'])
 
-        print(ici_results.columns)
         for i,d in enumerate(data) :
             for a1, a2 in self.angles_combinations:
                 #compute ICI
@@ -749,15 +940,8 @@ class CoordinationMetrics():
                 #Compute the ICI
                 ici_results.loc[len(ici_results)] = ({'trial': i, 'joints': f'{a1}_{a2}', 'ICI': end_of_movement2['time'].values[0] - end_of_movement1['time'].values[0]})
 
-                
-            print(ici_results)
-
         if plot:
-            fig, ax = plt.subplots()
-            sns.barplot(ici_results, x='joints', y='ICI', ax=ax)
-            ax.set_title(f'Interjoint Coupling Interval {a1}-{a2} \n'+title + '\n' + self.name)
-            ax.set_xlabel('Time')
-            ax.set_ylabel('ICI')
+            self._plot_metric(ici_results, 'joints', 'ICI', 'ICI (s)', 'Interjoint Coupling Interval', title)
             plt.show()
 
         return ici_results
@@ -783,6 +967,7 @@ class CoordinationMetrics():
 
         return get_pca_frame(data_scaled, n_components)
     
+    @_styled
     def compute_distance_between_PCs(self, cm2, n_components = None, plot=False):
         
         """
@@ -837,18 +1022,22 @@ class CoordinationMetrics():
         res_dist_pca.loc[len(res_dist_pca)] = {'datasetA': self.get_name(), 'datasetB': cm2.get_name(), 'distance': d, 'angle': angle}
 
         if plot:
-            fig, ax = plt.subplots()
-            sns.barplot(res_dist_pca, x='datasetA', y='distance', ax=ax)
-            ax.set_title('Distance between PCs')
-            ax.set_ylim(0, 1)   
-            ax.set_xlabel('Datasets')
-            ax.set_ylabel('Distance')
+            fig, ax = plt.subplots(figsize=(5.5, 1.9))
+            ax.barh([0], [d], color=sns.color_palette("deep")[0], height=0.5)
+            ax.text(d + 0.02, 0, f"{d:.2f}  ({angle:.1f}°)", va="center", color=_TEXT_COLOR)
+            ax.set_xlim(0, 1.15)
+            ax.set_yticks([])
+            ax.spines["left"].set_visible(False)
+            ax.grid(axis="y", visible=False)
+            ax.set_xlabel("Distance between PC subspaces (0: identical, 1: orthogonal)")
+            _suptitle(fig, "Distance between PCs", f"{cm2.get_name()} vs {self.get_name()}")
             plt.show()
 
 
         return res_dist_pca
 
         
+    @_styled
     def compute_correlation(self, trial=None, plot=False, type='pearson'):
         """
         Compute the correlation between joint angles for a given trial or all trials.
@@ -895,15 +1084,14 @@ class CoordinationMetrics():
                 correlation_results.loc[len(correlation_results)] = ({'trial': i, 'joints': f'{a1}_{a2}', 'correlation': d[a1].corr(d[a2], method=type)})
 
         if plot :
-            fig, ax = plt.subplots()
-            sns.barplot(correlation_results, x='joints', y='correlation', ax=ax)
-            ax.set_title(f'Correlation {a1}-{a2} \n'+title + '\n' + self.name)
-            ax.set_xlabel('Time')
-            ax.set_ylabel('Correlation')
+            fig = self._plot_metric(correlation_results, 'joints', 'correlation',
+                                    f'Correlation coefficient ({type})', 'Correlation', title)
+            fig.axes[0].set_ylim(-1.05, 1.05)
             plt.show()
 
         return correlation_results
     
+    @_styled
     def compute_angle_ratio(self, trial=None, plot=False):
         """
         Compute the ratio of joint angles at the time of maximum end-effector velocity.
@@ -953,17 +1141,15 @@ class CoordinationMetrics():
                 angle_ratio_results.loc[len(angle_ratio_results)] = {'trial': i, 'joints': f'{a1}_{a2}', 'angle_ratio': angle_ratio}
 
         if plot:
-            fig, ax = plt.subplots()
-            sns.barplot(angle_ratio_results, x='joints', y='angle_ratio', ax=ax)
-            ax.set_title(f'Angle Ratio at Max Velocity Time Point \n'+title + '\n' + self.name)
-            ax.set_xlabel('Joint Pairs')
-            ax.set_ylabel('Angle Ratio')
+            self._plot_metric(angle_ratio_results, 'joints', 'angle_ratio', 'Angle ratio',
+                              'Angle ratio at peak end-effector velocity', title)
             plt.show()
 
         return angle_ratio_results
     
  
     
+    @_styled
     def compute_temporal_coordination_index(self, trial=None, plot=False):
         """
         Compute the Temporal Coordination Index (TCI) for the given trial(s).
@@ -996,7 +1182,9 @@ class CoordinationMetrics():
         elif trial == -1:
             data = [self.get_mean_data()]
             title = "Mean of all trials"
-
+        else:
+            data = [self.data_joints_angles[trial]]
+            title = f"Trial {trial}"
 
         # Create an empty confusion matrix with the joint angles as columns and rows    
         tci_results = pd.DataFrame(columns=['trial', 'joints', 'tci'])
@@ -1010,15 +1198,13 @@ class CoordinationMetrics():
                 #Compute the TCI
                 tci_results.loc[len(tci_results)] = ({'trial': i, 'joints': f'{a}', 'tci': start_joint.values[0] - start_of_movement1.values[0]})
         if plot:
-            fig, ax = plt.subplots()
-            sns.barplot(tci_results, x='joints', y='tci', ax=ax)
-            ax.set_title(f'Temporal Coordination Index \n'+title + '\n' + self.name)
-            ax.set_xlabel('Time')
-            ax.set_ylabel('TCI')
+            self._plot_metric(tci_results, 'joints', 'tci', 'TCI (s)', 'Temporal Coordination Index',
+                              title, per="joint")
             plt.show()
 
         return tci_results
     
+    @_styled
     def compute_zero_crossing(self, trial=None, plot=False):
             """
             Compute the zero crossing time delay for joint angles.
@@ -1067,15 +1253,13 @@ class CoordinationMetrics():
                     zero_crossing_results.loc[len(zero_crossing_results)] = {'trial': i, 'joints': a, 'zero_crossing': deactivation_time - start_of_movement}
 
             if plot:
-                fig, ax = plt.subplots()
-                sns.barplot(data=zero_crossing_results, x='joints', y='zero_crossing', ax=ax)
-                ax.set_title(f'Zero Crossing Time Delay \n{title} \n{self.name}')
-                ax.set_xlabel('Joint')
-                ax.set_ylabel('Time Delay (s)')
+                self._plot_metric(zero_crossing_results, 'joints', 'zero_crossing', 'Time delay (s)',
+                                  'Zero-crossing time delay', title, per="joint")
                 plt.show()
 
             return zero_crossing_results
     
+    @_styled
     def compute_dynamic_time_warping(self, trial=None, plot=False):
         """
         Compute the Dynamic Time Warping (DTW) distance between joint angles for a given trial or all trials.
@@ -1118,15 +1302,12 @@ class CoordinationMetrics():
                 dtw_results.loc[len(dtw_results)] = ({'trial': i, 'joints': f'{a1}_{a2}', 'dtw': fastdtw(d[a1], d[a2])[0]})
 
         if plot:
-            fig, ax = plt.subplots()
-            sns.barplot(dtw_results, x='joints', y='dtw', ax=ax)
-            ax.set_title(f'Dynamic Time Warping {a1}-{a2} \n'+title + '\n' + self.name)
-            ax.set_xlabel('Time')
-            ax.set_ylabel('DTW')
+            self._plot_metric(dtw_results, 'joints', 'dtw', 'DTW distance (rad)', 'Dynamic Time Warping', title)
             plt.show()
         
         return dtw_results
     
+    @_styled
     def compute_jcvpca(self, coord_metric, plot=True, n_pca=None, standardize=False):
         """
         Compute the Joint Contribution Variation based on PCA (JcvPCA) between two datasets
@@ -1199,35 +1380,48 @@ class CoordinationMetrics():
 
         if plot:
             x = np.arange(len(angles))
-            fig, ax = plt.subplots(n_pca, 3, squeeze=False, sharey=True,
-                                   figsize=(10, 2.5 * n_pca))
-            fig.suptitle('JcvPCA: ' + coord_metric.get_name() + ' vs ' + self.get_name() + ' (reference)')
+            colors = self._joint_colors()
+            joint_colors = [colors[a] for a in angles]
+            fig, ax = plt.subplots(n_pca, 3, squeeze=False, sharey=True, sharex=True,
+                                   figsize=(max(9, 3 * (0.8 * len(angles) + 1)), 2.5 * n_pca + 0.9))
             for j in range(n_pca):
-                ax[j, 0].bar(x, np.absolute(subspaceA[j, :]))
-                ax[j, 0].set_ylabel('PC%d (%.2f)' % (j + 1, varA[j]))
-                ax[j, 1].bar(x, res[j, :])
-                ax[j, 2].bar(x, sub[j, :], color='orange')
+                ax[j, 0].bar(x, np.absolute(subspaceA[j, :]), color=joint_colors, width=0.62)
+                ax[j, 1].bar(x, res[j, :], color=joint_colors, width=0.62)
+                ax[j, 2].bar(x, sub[j, :], width=0.62,
+                             color=[_POS_COLOR if v >= 0 else _NEG_COLOR for v in sub[j, :]])
+                ax[j, 0].set_ylabel(f"PC{j + 1} ({varA[j]:.0%})", fontweight="bold")
                 for k in range(3):
-                    ax[j, k].set_xticks(x)
-                    ax[j, k].set_xticklabels(angles)
-                    ax[j, k].axhline(0, color='black', linewidth=0.5)
-            ax[0, 0].set_title('|PC weights| ' + self.get_name())
-            ax[0, 1].set_title('Reprojection weights ' + coord_metric.get_name())
-            ax[0, 2].set_title('JcvPCA (difference)')
-            ax[0, 0].set_ylim([-1.1, 1.1])
-            fig.tight_layout()
+                    ax[j, k].axhline(0, color="#5A5A5A", lw=0.8)
+                    ax[j, k].grid(axis="x", visible=False)
+            for k in range(3):
+                ax[-1, k].set_xticks(x)
+                ax[-1, k].set_xticklabels(angles)
+                _rotate_if_long(ax[-1, k], max_chars=30)
+            ax[0, 0].set_ylim(-1.05, 1.05)
+            ax[0, 0].set_title(f"|PC weights|  {self.get_name()}")
+            ax[0, 1].set_title(f"Reprojection weights  {coord_metric.get_name()}")
+            ax[0, 2].set_title("JcvPCA  (+: used more)")
+            _suptitle(fig, "JcvPCA", f"{coord_metric.get_name()} vs {self.get_name()} (reference)"
+                      "  ·  PC explained variance in brackets")
 
-            fig2, ax2 = plt.subplots(figsize=(max(6, n_pca * len(angles) * 0.6), 3))
-            bins = [f'PC{j + 1}_{a}' for j in range(n_pca) for a in angles]
-            ax2.bar(bins, res_prop.flatten())
-            ax2.axhline(0, color='black', linewidth=0.5)
-            ax2.set_title('JcvPCA weighted by the explained variance of each PC')
-            ax2.tick_params(axis='x', rotation=45)
-            fig2.tight_layout()
+            fig2, ax2 = plt.subplots(figsize=(max(5.5, n_pca * (0.55 * len(angles) + 0.8) + 1.5), 3.6))
+            width = 0.8 / len(angles)
+            for i, a in enumerate(angles):
+                ax2.bar(np.arange(n_pca) + (i - (len(angles) - 1) / 2) * width, res_prop[:, i],
+                        width=width * 0.92, color=colors[a], label=a)
+            ax2.axhline(0, color="#5A5A5A", lw=0.8)
+            ax2.set_xticks(np.arange(n_pca))
+            ax2.set_xticklabels([f"PC{j + 1} ({varA[j]:.0%})" for j in range(n_pca)])
+            ax2.grid(axis="x", visible=False)
+            ax2.set_ylabel("JcvPCA × explained variance")
+            ax2.legend(loc="upper left", bbox_to_anchor=(1.01, 1))
+            _suptitle(fig2, "JcvPCA weighted by explained variance",
+                      f"{coord_metric.get_name()} vs {self.get_name()} (reference)")
             plt.show()
 
         return subspaceA, res, sub
     
+    @_styled
     def compute_jsvcrp(self, coord_metric, plot=False, normalize_time=True, n_points=101):
         """
         Compute the Joint Synchronization Variation based on Continuous Relative Phase (JsvCRP)
@@ -1305,14 +1499,21 @@ class CoordinationMetrics():
             res_jsvcrp.loc[a2, a1] = jsvcrp
 
         if plot:
-            fig, ax = plt.subplots()
-            # Generate a mask for the upper triangle
-            mask = np.triu(np.ones_like(res_jsvcrp, dtype=bool))
-            sns.heatmap(data=res_jsvcrp, ax=ax, mask=mask, annot=True, cmap='coolwarm')
-            ax.set_title('Joint Synchronization Variation based on Continuous Relative Phase\n'
-                         + self.get_name() + ' vs ' + coord_metric.get_name())
+            names = list(self.list_name_angles)
+            # lower triangle without the (empty) diagonal: rows joints 2..n, columns joints 1..n-1
+            mat = res_jsvcrp.loc[names[1:], names[:-1]].astype(float)
+            mask = np.triu(np.ones_like(mat, dtype=bool), k=1)
             unit = 'rad' if normalize_time else 'rad.s'
-            ax.collections[0].colorbar.set_label('JsvCRP (' + unit + ')')
+            size = 1.05 * len(mat) + 1.6
+            fig, ax = plt.subplots(figsize=(size + 1.3, size))
+            sns.heatmap(data=mat, ax=ax, mask=mask, annot=True, fmt=".2f", cmap="rocket_r", vmin=0,
+                        square=True, linewidths=2, linecolor="white",
+                        cbar_kws={"label": f"JsvCRP ({unit})", "shrink": 0.8})
+            ax.grid(False)
+            ax.tick_params(left=False, bottom=False)
+            ax.set_xlabel("")
+            ax.set_ylabel("")
+            _suptitle(fig, "JsvCRP", f"{coord_metric.get_name()} vs {self.get_name()} (reference)")
             plt.show()
 
         return res_jsvcrp

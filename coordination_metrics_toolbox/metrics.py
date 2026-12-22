@@ -105,6 +105,13 @@ def _rotate_if_long(ax, max_chars=40):
         plt.setp(ax.get_xticklabels(), rotation=30, ha="right", rotation_mode="anchor")
 
 
+def _first_row_of_last_block(df):
+    """First row of the last block of consecutive index values of a DataFrame."""
+    breaks = np.where(np.diff(df.index) != 1)[0] + 1
+    start = breaks[-1] if len(breaks) else 0
+    return df.iloc[start:start + 1]
+
+
 def generate_palette(n):
     """
     Generate a color palette with `n` colors using the 'viridis' colormap.
@@ -932,8 +939,8 @@ class CoordinationMetrics():
 
                 # Find the intervals where the indices are consecutive and selet the last block for the end of the movement
                 #Then select the first element of the last block as the deactivation time of the joint
-                end_of_movement1 = np.split(end_of_movement1, np.where(np.diff(end_of_movement1.index) != 1)[0] + 1)[-1].head(1)
-                end_of_movement2 = np.split(end_of_movement2, np.where(np.diff(end_of_movement2.index) != 1)[0] + 1)[-1].head(1)
+                end_of_movement1 = _first_row_of_last_block(end_of_movement1)
+                end_of_movement2 = _first_row_of_last_block(end_of_movement2)
 
                 #Compute the ICI
                 ici_results.loc[len(ici_results)] = ({'trial': i, 'joints': f'{a1}_{a2}', 'ICI': end_of_movement2['time'].values[0] - end_of_movement1['time'].values[0]})
@@ -998,8 +1005,6 @@ class CoordinationMetrics():
         U = subspaceA
         V = subspaceB
 
-        print(subspaceA)
-        print(subspaceB)
 
         # Verify dimension subspaces
         if U.shape[1] > U.shape[0]:

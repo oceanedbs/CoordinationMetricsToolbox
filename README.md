@@ -36,7 +36,8 @@ jcvpca = ref.compute_jcvpca(new, plot=True, n_pca=2)
 jsvcrp = ref.compute_jsvcrp(new, plot=True)
 ```
 
-A complete example on simulated data is given in [test_coord_metrics.py](test_coord_metrics.py).
+A complete example on simulated data is given in the notebook [test_coord_metrics.ipynb](test_coord_metrics.ipynb)
+(with all results and figures, viewable directly on GitHub) and in the script [test_coord_metrics.py](test_coord_metrics.py).
 Simulated datasets can be generated (and customized) with
 [tests/generate_testing_dataset.py](tests/generate_testing_dataset.py).
 
